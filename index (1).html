@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ramo de lirios frondoso</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;
+       font-family:Georgia,"Times New Roman",serif;color:#f7dce9;-webkit-tap-highlight-color:transparent}
+  canvas{display:block}
+  #msg{margin:6px 16px 0;font-size:clamp(18px,5vw,26px);font-style:italic;letter-spacing:.02em;text-align:center;min-height:1.2em}
+</style>
+</head>
+<body>
+<canvas id="out"></canvas>
+<div id="msg"></div>
+<script>
+// Cambia aquí el mensaje que aparece debajo del ramo (déjalo vacío para quitarlo)
+const MENSAJE = "Para ti";
+
+const COLS = 110, ROWS = 116, PX = 4, PY = 8;
+const SW = COLS * PX, SH = ROWS * PY, U = SW / 100;
+const RAMP = ".,:;-=+*#%@";
+const DURATION = 9500;
+
+const sc = document.createElement('canvas'); sc.width = SW; sc.height = SH;
+const sx = sc.getContext('2d');
+const sm = document.createElement('canvas'); sm.width = COLS; sm.height = ROWS;
+const smx = sm.getContext('2d', { willReadFrequently: true });
+smx.imageSmoothingEnabled = true; smx.imageSmoothingQuality = 'high';
+const out = document.getElementById('out'), ox = out.getContext('2d');
+document.getElementById('msg').textContent = MENSAJE;
+
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const ease = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+const BASE = 224;
+
+// Ramo muy poblado: 16 lirios distribuidos en varias capas
+const F = [
+  // Capa superior / fondo
+  { x: 50, y: 40,  r: 21, pink: 1, rot: -.2, g0: .22 },
+  { x: 33, y: 48,  r: 19, pink: 0, rot: .5,  g0: .18 },
+  { x: 67, y: 46,  r: 20, pink: 1, rot: -.4, g0: .20 },
+  // Capa media-alta
+  { x: 20, y: 68,  r: 19, pink: 1, rot: .3,  g0: .12 },
+  { x: 42, y: 66,  r: 22, pink: 0, rot: .1,  g0: .16 },
+  { x: 59, y: 64,  r: 21, pink: 1, rot: .8,  g0: .15 },
+  { x: 81, y: 66,  r: 19, pink: 0, rot: -.3, g0: .13 },
+  // Capa media-baja
+  { x: 12, y: 92,  r: 17, pink: 0, rot: .6,  g0: .05 },
+  { x: 30, y: 90,  r: 21, pink: 1, rot: -.5, g0: .10 },
+  { x: 50, y: 88,  r: 23, pink: 0, rot: .4,  g0: .14 },
+  { x: 70, y: 90,  r: 21, pink: 1, rot: .2,  g0: .09 },
+  { x: 88, y: 92,  r: 17, pink: 0, rot: -.6, g0: .06 },
+  // Capa frontal
+  { x: 22, y: 116, r: 18, pink: 1, rot: .1,  g0: .02 },
+  { x: 41, y: 114, r: 20, pink: 0, rot: -.2, g0: .04 },
+  { x: 60, y: 115, r: 20, pink: 1, rot: .7,  g0: .03 },
+  { x: 79, y: 116, r: 18, pink: 0, rot: .3,  g0: .01 },
+];
+
+// 11 capullos asomando alrededor para dar más volumen
+const BUDS = [
+  { x: 42, y: 28, r: 9.5, pink: 0, g0: .15 },
+  { x: 58, y: 27, r: 9.5, pink: 1, g0: .17 },
+  { x: 24, y: 36, r: 9,   pink: 1, g0: .12 },
+  { x: 76, y: 35, r: 9,   pink: 0, g0: .13 },
+  { x: 12, y: 56, r: 8.5, pink: 0, g0: .08 },
+  { x: 88, y: 55, r: 8.5, pink: 1, g0: .09 },
+  { x: 6,  y: 78, r: 8,   pink: 1, g0: .04 },
+  { x: 94, y: 78, r: 8,   pink: 0, g0: .05 },
+  { x: 35, y: 76, r: 8.5, pink: 1, g0: .11 },
+  { x: 65, y: 76, r: 8.5, pink: 0, g0: .11 },
+  { x: 50, y: 102,r: 8.5, pink: 1, g0: .07 },
+];
+
+const ITEMS = [...F.map(f => ({ ...f, bud: false })), ...BUDS.map(b => ({ ...b, bud: true }))]
+  .sort((a, b) => a.y - b.y);
+ITEMS.forEach((it, i) => it.i = i);
+
+function curve(it, t, time, u) {
+  const sw = Math.sin(time * .0009 + it.i * 1.7) * 1.6 * ease((u - .85) / .15);
+  const p0 = { x: 50 + (it.x - 50) * .16, y: BASE };
+  const p2 = { x: it.x + sw, y: it.y };
+  const c = { x: p0.x + (p2.x - p0.x) * .18, y: p2.y + (BASE - p2.y) * .45 };
+  const m = 1 - t;
+  return { x: m * m * p0.x + 2 * m * t * c.x + t * t * p2.x,
+           y: m * m * p0.y + 2 * m * t * c.y + t * t * p2.y };
+}
+
+function leaf(x, y, ang, len, wf) {
+  sx.save(); sx.translate(x * U, y * U); sx.rotate(ang);
+  const L = len * U, W = len * (wf || .26) * U;
+  const g = sx.createLinearGradient(0, 0, L, 0);
+  g.addColorStop(0, '#165e26'); 
+  g.addColorStop(.5, '#2d9642'); 
+  g.addColorStop(1, '#7ce673');
+  sx.fillStyle = g; sx.beginPath(); sx.moveTo(0, 0);
+  sx.bezierCurveTo(L * .28, -W * 1.15, L * .75, -W * 1.05, L, 0);
+  sx.bezierCurveTo(L * .75, W * 1.05, L * .28, W * 1.15, 0, 0); 
+  sx.fill(); 
+  sx.strokeStyle = 'rgba(160, 245, 140, 0.35)';
+  sx.lineWidth = .5 * U;
+  sx.beginPath(); sx.moveTo(L * .05, 0); sx.lineTo(L * .85, 0); sx.stroke();
+  sx.restore();
+}
+
+// Pétalos más gordos, redondeados y con volumen
+function petal(L, W, pink) {
+  sx.beginPath(); sx.moveTo(0, 0);
+  sx.bezierCurveTo(L * .22, -W * 1.25, L * .68, -W * 1.35, L, 0);
+  sx.bezierCurveTo(L * .68, W * 1.35, L * .22, W * 1.25, 0, 0);
+  const g = sx.createLinearGradient(0, 0, L, 0);
+  if (pink) {
+    g.addColorStop(0, '#cde878'); 
+    g.addColorStop(.14, '#ffc2de');
+    g.addColorStop(.48, '#ff2e93'); 
+    g.addColorStop(.82, '#ff7ab8'); 
+    g.addColorStop(1, '#fff0f7');
+  } else {
+    g.addColorStop(0, '#d2ea86'); 
+    g.addColorStop(.22, '#ffffff'); 
+    g.addColorStop(.75, '#f7f7f0');
+    g.addColorStop(1, '#e6e8dc');
+  }
+  sx.fillStyle = g; sx.fill();
+  
+  sx.strokeStyle = pink ? 'rgba(255, 190, 220, 0.45)' : 'rgba(180, 195, 165, 0.5)';
+  sx.lineWidth = .6 * U / 2;
+  sx.stroke();
+
+  sx.strokeStyle = pink ? 'rgba(255,255,255,.6)' : 'rgba(190,205,155,.75)';
+  sx.lineWidth = .9 * U / 2; sx.beginPath(); sx.moveTo(L * .08, 0); sx.lineTo(L * .85, 0); sx.stroke();
+
+  sx.fillStyle = pink ? '#9e0b4f' : '#c99e42';
+  for (const [px, py] of [[.28, -.16], [.36, .14], [.42, -.08], [.32, .05]]) {
+    sx.beginPath();
+    sx.arc(L * px, W * py, .55 * U / 2, 0, 7);
+    sx.fill();
+  }
+}
+
+function bud(x, y, ang, r, pink, grow) {
+  sx.save(); sx.translate(x * U, y * U); sx.rotate(ang);
+  const L = r * 1.55 * grow * U, W = r * .52 * grow * U;
+  const g = sx.createLinearGradient(0, 0, L, 0);
+  g.addColorStop(0, '#4eb03e'); g.addColorStop(.5, '#b2e87d');
+  g.addColorStop(1, pink ? '#ff7ab8' : '#ffffff');
+  sx.fillStyle = g; sx.beginPath(); sx.moveTo(0, 0);
+  sx.bezierCurveTo(L * .28, -W * 1.3, L * .78, -W * 1.1, L, 0);
+  sx.bezierCurveTo(L * .78, W * 1.1, L * .28, W * 1.3, 0, 0); sx.fill(); sx.restore();
+}
+
+function lily(x, y, r, rot, pink, q) {
+  sx.save(); sx.translate(x * U, y * U);
+  for (let k = 0; k < 6; k++) {
+    const a = rot + k * Math.PI / 3, inner = k % 2;
+    const L = r * U * (inner ? .90 : 1.02) * (.4 + .6 * q);
+    const W = L * (.44 + .10 * q);
+    sx.save(); sx.rotate(a); petal(L, W, pink); sx.restore();
+  }
+  const s = r * U * .58 * q;
+  for (let k = 0; k < 6; k++) {
+    const a = rot + .3 + k * 1.05, ex = Math.cos(a) * s, ey = Math.sin(a) * s;
+    sx.strokeStyle = '#e8f3a0'; sx.lineWidth = .8 * U / 2;
+    sx.beginPath(); sx.moveTo(0, 0); sx.lineTo(ex, ey); sx.stroke();
+    sx.fillStyle = '#ff9419'; sx.beginPath(); sx.arc(ex, ey, 1.3 * U / 2 + 1, 0, 7); sx.fill();
+  }
+  sx.fillStyle = '#9be36a'; sx.beginPath(); sx.arc(0, 0, r * U * .09 + 1, 0, 7); sx.fill();
+  sx.restore();
+}
+
+function ribbon(a) {
+  sx.save(); sx.globalAlpha = a; sx.translate(50 * U, 186 * U);
+  const col = '#ff2f93', hi = '#ff8cc3';
+  for (const d of [-1, 1]) {
+    sx.save(); sx.scale(d, 1);
+    sx.fillStyle = col; sx.beginPath(); sx.moveTo(0, 0);
+    sx.bezierCurveTo(12 * U, -14 * U, 24 * U, -9 * U, 20 * U, 3 * U);
+    sx.bezierCurveTo(16 * U, 12 * U, 7 * U, 5 * U, 0, 0); sx.fill();
+    sx.strokeStyle = hi; sx.lineWidth = 1.3 * U / 2;
+    sx.beginPath(); sx.moveTo(3 * U, -1 * U); sx.quadraticCurveTo(13 * U, -6 * U, 17 * U, 0); sx.stroke();
+    sx.fillStyle = col; sx.beginPath(); sx.moveTo(0, 2 * U);
+    sx.lineTo(7 * U, 26 * U); sx.lineTo(1.5 * U, 23 * U); sx.lineTo(-1 * U, 3 * U); sx.fill();
+    sx.restore();
+  }
+  sx.fillStyle = hi; sx.beginPath(); sx.arc(0, 1 * U, 3.5 * U, 0, 7); sx.fill();
+  sx.restore();
+}
+
+function scene(u, time) {
+  sx.fillStyle = '#000'; sx.fillRect(0, 0, SW, SH);
+  
+  // Base muy frondosa: 38 hojas largas y anchas abriéndose en abanico
+  const gb = ease(u / .35);
+  for (let k = 0; k < 38; k++) {
+    const spread = (k - 18.5) / 18.5;
+    const a = -Math.PI / 2 + spread * .88;
+    const len = (32 + (k % 5) * 8 + (1 - Math.abs(spread)) * 18) * gb;
+    leaf(50 + spread * 7, BASE + 2, a, len, .14);
+  }
+
+  // Tallos y follaje intermedio
+  for (const it of ITEMS) {
+    const g = ease((u - it.g0) / .4);
+    if (g <= 0) continue;
+    sx.strokeStyle = '#339e42'; sx.lineWidth = 1.7 * U; sx.lineCap = 'round';
+    sx.beginPath();
+    const n = 24;
+    for (let k = 0; k <= n; k++) {
+      const p = curve(it, g * k / n, time, u);
+      k ? sx.lineTo(p.x * U, p.y * U) : sx.moveTo(p.x * U, p.y * U);
+    }
+    sx.stroke();
+
+    const leafPositions = it.bud ? [[.45, -1], [.7, 1]] : [[.25, -1], [.42, 1], [.60, -1], [.78, 1], [.88, -1]];
+    for (const [pos, side] of leafPositions) {
+      if (g > pos + .04) {
+        const p = curve(it, pos, time, u), s = ease((g - pos) / .2);
+        leaf(p.x, p.y, -Math.PI / 2 + side * (.85 + (it.i % 3) * .12), 14 * s, .24);
+      }
+    }
+  }
+
+  if (u > .5) ribbon(ease((u - .5) / .25));
+
+  for (const it of ITEMS) {
+    const g = ease((u - it.g0) / .4);
+    if (g < .98) continue;
+    const head = curve(it, 1, time, u), prev = curve(it, .96, time, u);
+    const ang = Math.atan2(head.y - prev.y, head.x - prev.x);
+    const p = ease((u - it.g0 - .4) / .35);
+    if (it.bud) { bud(head.x, head.y, ang, it.r * .88, it.pink, .6 + .4 * ease((u - it.g0 - .4) / .3)); continue; }
+    if (p < .2) bud(head.x, head.y, ang, it.r * .88, it.pink, 1);
+    else lily(head.x, head.y, it.r * .82, it.rot + Math.sin(time * .0006 + it.i) * .04, it.pink, clamp((p - .2) / .8));
+  }
+}
+
+let cw = 6;
+function resize() {
+  const msgH = MENSAJE ? 56 : 0;
+  cw = Math.min(innerWidth / COLS, (innerHeight - msgH) / (ROWS * 2));
+  const dpr = window.devicePixelRatio || 1;
+  out.style.width = COLS * cw + 'px'; out.style.height = ROWS * 2 * cw + 'px';
+  out.width = Math.round(COLS * cw * dpr); out.height = Math.round(ROWS * 2 * cw * dpr);
+  ox.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+function render() {
+  smx.drawImage(sc, 0, 0, COLS, ROWS);
+  const d = smx.getImageData(0, 0, COLS, ROWS).data;
+  ox.fillStyle = '#000'; ox.fillRect(0, 0, COLS * cw, ROWS * 2 * cw);
+  ox.font = 'bold ' + (cw / .6).toFixed(1) + 'px "Courier New",monospace';
+  ox.textAlign = 'center'; ox.textBaseline = 'middle';
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const i = (r * COLS + c) * 4, R = d[i], G = d[i + 1], B = d[i + 2];
+    const Y = (.3 * R + .59 * G + .11 * B) / 255, mx = Math.max(R, G, B);
+    if (mx < 38) continue;
+    const k = 1.25 * Math.min(1.6, 255 / mx);
+    ox.fillStyle = `rgb(${Math.min(255, R * k) | 0},${Math.min(255, G * k) | 0},${Math.min(255, B * k) | 0})`;
+    ox.fillText(RAMP[Math.min(RAMP.length - 1, (Math.pow(Y, .75) * RAMP.length) | 0)], (c + .5) * cw, (r + .5) * cw * 2);
+  }
+}
+
+let start = performance.now(), last = 0;
+addEventListener('pointerdown', () => { start = performance.now(); });
+(function loop(now) {
+  requestAnimationFrame(loop);
+  if (now - last < 33) return; last = now;
+  const u = clamp((now - start) / DURATION);
+  scene(u, now); render();
+})(performance.now());
+</script>
+</body>
+</html>
